@@ -1,0 +1,166 @@
+from flask import Flask, request, render_template_string
+from urllib.parse import urlparse
+import whois
+import re
+from datetime import datetime
+
+app = Flask(__name__)
+
+HTML = """
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Phishing Website Risk Analyzer</title>
+    <style>
+        body{
+            font-family:Arial;
+            background:#f4f6f9;
+            padding:40px;
+        }
+
+        .container{
+            max-width:700px;
+            margin:auto;
+            background:white;
+            padding:30px;
+            border-radius:10px;
+            box-shadow:0px 0px 10px rgba(0,0,0,0.1);
+        }
+
+        h1{
+            text-align:center;
+        }
+
+        input{
+            width:100%;
+            padding:12px;
+            margin-top:10px;
+        }
+
+        button{
+            padding:12px 20px;
+            margin-top:15px;
+            background:#007bff;
+            color:white;
+            border:none;
+            cursor:pointer;
+        }
+
+        .result{
+            margin-top:20px;
+            padding:15px;
+            background:#eef;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+
+<h1>Phishing Website Risk Analyzer</h1>
+
+<form method="POST">
+<input type="text" name="url" placeholder="Enter Website URL" required>
+<button type="submit">Analyze</button>
+</form>
+
+{% if result %}
+<div class="result">
+<h2>Analysis Report</h2>
+
+<p><b>Risk Score:</b> {{score}} / 100</p>
+<p><b>Status:</b> {{result}}</p>
+
+<ul>
+{% for r in reasons %}
+<li>{{r}}</li>
+{% endfor %}
+</ul>
+
+</div>
+{% endif %}
+
+</div>
+
+</body>
+</html>
+"""
+
+def calculate_risk(url):
+
+    score = 0
+    reasons = []
+
+    if len(url) > 50:
+        score += 15
+        reasons.append("Long URL detected")
+
+    if "@" in url:
+        score += 20
+        reasons.append("@ symbol found")
+
+    if "-" in url:
+        score += 10
+        reasons.append("Hyphen found in URL")
+
+    if not url.startswith("https"):
+        score += 20
+        reasons.append("HTTPS not used")
+
+    ip_pattern = r'\\d+\\.\\d+\\.\\d+\\.\\d+'
+
+    if re.search(ip_pattern, url):
+        score += 20
+        reasons.append("IP Address used instead of domain")
+
+    try:
+        domain = urlparse(url).netloc
+
+        domain_info = whois.whois(domain)
+
+        creation_date = domain_info.creation_date
+
+        if isinstance(creation_date, list):
+            creation_date = creation_date[0]
+
+        age = (datetime.now() - creation_date).days
+
+        if age < 365:
+            score += 15
+            reasons.append("Newly registered domain")
+
+    except:
+        reasons.append("Domain age not available")
+
+    if score >= 60:
+        status = "HIGH RISK (Possible Phishing)"
+    elif score >= 30:
+        status = "MEDIUM RISK"
+    else:
+        status = "LOW RISK (Safe)"
+
+    return status, score, reasons
+
+
+@app.route("/", methods=["GET","POST"])
+def home():
+
+    result = None
+    score = 0
+    reasons = []
+
+    if request.method == "POST":
+
+        url = request.form["url"]
+
+        result, score, reasons = calculate_risk(url)
+
+    return render_template_string(
+        HTML,
+        result=result,
+        score=score,
+        reasons=reasons
+    )
+
+if __name__ == "__main__":
+    app.run(debug=True)
